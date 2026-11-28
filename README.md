@@ -67,6 +67,7 @@ npm run dev
 | 航迹追踪 | `ais_track` | 位置报告 | 经度、纬度、航速节 |
 | 航行事件 | `incident_log` | 事件日志 | 事件类型、发生航段、涉事船舶 |
 | 卸货交接 | `discharge` | 卸货单 | 卸货港口、收货单位、实卸重量 |
+| 称重回单核销 | `weighing` | 计重结果 / 核销回执 | 收货单位、班次、修订号、回单类型、重量、核对状态 |
 | 禁限航管理 | `season_ban` | 禁限航令 | 禁航河段、禁航原因、开始时间 |
 
 ## 约定
@@ -76,4 +77,38 @@ npm run dev
   `frontend/src/domain/<模块>.ts`，负责各模块的业务逻辑。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 称重回单导入与运单核销
+
+收货单位线下称重后交来的回单，由 `frontend` 的 `/weighing`（卸货交接页右上角入口）
+或 `backend/app/services/weighing.py` 导入。每条回单按**运单 + 收货单位 + 批次 + 班次 + 修订号**
+落成一条计重结果，并自动生成对应的卸货单（冲销单记负数）。
+
+回单类型：`原称重`（+）、`冲销`（-，复磅/更正）、`补签`（+，手签补单）。
+
+规则：
+
+- 原称重默认已核，冲销/补签默认待核；只有「已核」明细参与运单核销；
+- 同一运单、收货单位、班次、修订号、回单类型的回单只接收一次，重复送来的明细记入
+  拒绝清单（`/api/weighing/receipts/rejected`），不会二次冲销；
+- 核销回执保存签发时的明细快照，`/recompute` 只按快照复算，后续核对/导入不改历史；
+- 运单/收货单位/批次视图分别给出已交接、已核销、仍待核和剩余待结吨数。
+
+主要接口（前缀 `/api/weighing`）：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/receipts/import` | 导入回单（`content` CSV 文本或 `rows` 行数组，附 `cargo_manifest_id`） |
+| POST | `/receipts/import-file?manifest_id=1` | 直接上传 CSV 文件正文（`--data-binary @回单.csv`） |
+| GET | `/receipts` | 按运单/收货单位/批次/班次/修订号/核对状态查计重明细 |
+| GET | `/receipts/rejected` | 被拒绝的明细及原因 |
+| POST | `/receipts/{id}/verify`、`/reject` | 核对 / 拒绝一条计重明细 |
+| GET | `/receipts/{id}/discharge` | 按明细找到对应卸货单 |
+| GET | `/manifest/{id}/settlement` | 运单核算：收货单位、批次、回执、已交接/待核/剩余吨数 |
+| POST | `/manifest/{id}/reconcile` | 办理一次运单核销，签发称重核销回执 |
+| GET | `/manifest/{id}/reconciliations` | 该运单的核销回执列表 |
+| GET | `/reconciliations/{id}/recompute` | 按签发快照复算回执 |
+
+CSV 列（表头可用中文）：`收货单位,班次,修订号,回单类型,重量,核对状态,批次号`，
+`核对状态` 可省略，按回单类型取默认值。
 

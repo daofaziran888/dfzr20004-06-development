@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services import weighing
 from app.services.base import BaseModuleService
 from app.store import store
 
@@ -30,3 +31,21 @@ class CargoManifestService(BaseModuleService):
     def get_cargo_damages(self, manifest_id: int) -> list[dict[str, Any]]:
         """获取该运单的货损记录。"""
         return [r for r in store.rows("cargo_damage") if r.get("cargo_manifest_id") == manifest_id]
+
+    def get_weighing_receipts(self, manifest_id: int) -> list[dict[str, Any]]:
+        """获取该运单导入的计重明细（含被拒绝的明细，便于追查）。"""
+        items, _ = weighing.list_receipts(manifest_id=manifest_id, page=1, size=1_000_000)
+        return items
+
+    def get_reconciliations(self, manifest_id: int) -> list[dict[str, Any]]:
+        """获取该运单已签发的称重核销回执。"""
+        items, _ = weighing.list_reconciliations(manifest_id=manifest_id, page=1, size=1_000_000)
+        return items
+
+    def get_weighing_settlement(
+        self, manifest_id: int, *, receiving_unit: str | None = None,
+        batch_no: str | None = None,
+    ) -> dict[str, Any]:
+        """按收货单位/批次核算已交接、待核与剩余待结吨数。"""
+        return weighing.settlement_summary(
+            manifest_id, receiving_unit=receiving_unit, batch_no=batch_no)

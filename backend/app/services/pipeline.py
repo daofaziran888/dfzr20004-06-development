@@ -206,7 +206,9 @@ def route_safety_status(route_id: int) -> dict[str, Any]:
 # ── 运单卸货交接核验 ─────────────────────────────────────────────────
 
 def manifest_delivery_check(manifest_id: int) -> dict[str, Any]:
-    """运单装卸核验：运单→航次→卸货交接。"""
+    """运单装卸核验：运单→航次→卸货交接，并附上称重回单核销口径。"""
+    from app.services import weighing
+
     manifest = _find_one("cargo_manifest", manifest_id)
     if not manifest:
         return {"found": False, "manifest_id": manifest_id}
@@ -222,6 +224,18 @@ def manifest_delivery_check(manifest_id: int) -> dict[str, Any]:
     )
     shipped = float(manifest.get("托运重量", 0)) if isinstance(manifest.get("托运重量"), (int, float)) else 0
 
+    settlement = weighing.settlement_summary(manifest_id)
+    verified_receipts = [
+        d for d in weighing.list_receipts(
+            manifest_id=manifest_id, verification_status=weighing.STATUS_VERIFIED,
+            page=1, size=1_000_000)[0]
+    ]
+    pending_receipts = [
+        d for d in weighing.list_receipts(
+            manifest_id=manifest_id, verification_status=weighing.STATUS_PENDING,
+            page=1, size=1_000_000)[0]
+    ]
+
     return {
         "found": True,
         "manifest_id": manifest_id,
@@ -232,4 +246,15 @@ def manifest_delivery_check(manifest_id: int) -> dict[str, Any]:
         "voyage": {"id": voyage.get("id"), "no": voyage.get("航次编号")} if voyage else None,
         "load_plans": load_plans,
         "discharges": discharges,
+        # 称重核销口径：只有已核明细参与运单核销
+        "weighing": {
+            "settlement": settlement,
+            "verified_receipts": verified_receipts,
+            "pending_receipts": pending_receipts,
+            "reconciliation_receipts": settlement.get("核销回执", []),
+            "delivered_weight": settlement.get("已交接吨数", 0.0),
+            "settled_weight": settlement.get("已核销吨数", 0.0),
+            "pending_weight": settlement.get("仍待核吨数", 0.0),
+            "remaining_weight": settlement.get("剩余待结吨数", 0.0),
+        },
     }
